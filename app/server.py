@@ -192,8 +192,13 @@ def build_app(token: str) -> web.Application:
 
     app.on_startup.append(on_startup)
     app.on_cleanup.append(on_cleanup)
-    route = "/smapi/{token}" if token else "/smapi"
-    app.router.add_post(route, smapi)
+    if token:
+        # The Sonos portal caps the SMAPI endpoint at 72 characters, so the short form
+        # https://<host>/<token> is accepted next to /smapi/<token>.
+        app.router.add_post("/smapi/{token}", smapi)
+        app.router.add_post("/{token}", smapi)
+    else:
+        app.router.add_post("/smapi", smapi)
     app.router.add_get("/health", health)
     app.router.add_static("/static", STATIC_DIR, show_index=False)
     return app
@@ -211,7 +216,7 @@ def main() -> None:
             "No path_token set: the SOAP endpoint is /smapi and anyone who finds your public "
             "URL can use it. Set a long random path_token."
         )
-    LOGGER.info("SMAPI endpoint: /smapi%s", "/<path_token>" if token else "")
+    LOGGER.info("SMAPI endpoint: %s", "/<path_token> (or /smapi/<path_token>)" if token else "/smapi")
     web.run_app(build_app(token), port=int(cfg["port"]), access_log=None)
 
 

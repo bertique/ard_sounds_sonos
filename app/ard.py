@@ -20,13 +20,22 @@ LOGGER = logging.getLogger(__name__)
 IMAGES = "imagesList { url width aspectRatio }"
 AUDIO = "audioList { audioBitrate href audioCodec }"
 PUB_SERVICE = "publicationService { title genre synopsis }"
-SHOW_FIELDS = f"coreId title synopsis items {{ totalCount }} {PUB_SERVICE} {IMAGES}"
+# Only published episodes count: many shows list hundreds of items that are all
+# unpublished, and Sonos rejects a show that opens empty.
+SHOW_FIELDS = (
+    "coreId title synopsis items(filter: {isPublished: {equalTo: true}}) { totalCount } "
+    f"{PUB_SERVICE} {IMAGES}"
+)
 
 Q_ORGANIZATIONS = f"""
 query Organizations {{
   organizations {{ nodes {{
     coreId name title
-    publicationServicesByOrganizationName {{ nodes {{ coreId title {IMAGES} }} }}
+    publicationServicesByOrganizationName {{ nodes {{
+      coreId title {IMAGES}
+      permanentLivestreams {{ totalCount }}
+      shows {{ totalCount }}
+    }} }}
   }} }}
 }}"""
 
@@ -143,12 +152,24 @@ class ArdClient:
             return data
 
     async def organizations(self) -> list[dict[str, Any]]:
+        """Broadcasters with the publication services that have something in them.
+
+        About a fifth of ARD's publication services (regional variants such as
+        "Bayern 1 Schwaben") have no livestream and no shows. Sonos rejects empty
+        containers, so those are left out, and so is a broadcaster left with none.
+        """
         data = await self._query(Q_ORGANIZATIONS, {}, 7 * DAY)
-        return [
-            org
-            for org in data["organizations"]["nodes"]
-            if any(p["coreId"] for p in org["publicationServicesByOrganizationName"]["nodes"])
-        ]
+        orgs = []
+        for org in data["organizations"]["nodes"]:
+            pubs = [
+                p
+                for p in org["publicationServicesByOrganizationName"]["nodes"]
+                if p["coreId"]
+                and (p["permanentLivestreams"]["totalCount"] or p["shows"]["totalCount"])
+            ]
+            if pubs:
+                orgs.append({**org, "publicationServicesByOrganizationName": {"nodes": pubs}})
+        return orgs
 
     async def organization(self, core_id: str) -> dict[str, Any]:
         for org in await self.organizations():

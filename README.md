@@ -70,7 +70,11 @@ your other service:
 
 **Check it.** Open `https://<service-url>/health`; it should return
 `{"status": "ok"}`. Your SMAPI endpoint is
-`https://<service-url>/smapi/<SMAPI_PATH_TOKEN>`.
+`https://<service-url>/<SMAPI_PATH_TOKEN>`
+(`/smapi/<SMAPI_PATH_TOKEN>` works too). The Sonos portal allows at most **72
+characters** for the endpoint. Use the short `…-ue.a.run.app` address that
+Cloud Run also gives the service, and a 22-character token
+(`secrets.token_urlsafe(16)`).
 
 Notes:
 
@@ -116,7 +120,7 @@ Follow <https://docs.sonos.com/docs/test-your-service>:
    **Create Integration** under **Content Integration (Sandbox)**.
 2. Fill in the fields:
    * **Service name:** e.g. `ARD Sounds`
-   * **SMAPI endpoint:** `https://<service-url>/smapi/<SMAPI_PATH_TOKEN>`
+   * **SMAPI endpoint:** `https://<service-url>/<SMAPI_PATH_TOKEN>` (72 characters max)
    * **Authentication method:** **Anonymous**
    * **Polling interval:** `3600`
    * **Presentation map:** upload `static/presentationmap.xml`, or point to

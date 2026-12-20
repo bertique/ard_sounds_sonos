@@ -250,7 +250,9 @@ class SmapiService:
         if kind == "pub":
             pub = await self.ard.publications(ref)
             entries = [("live", n) for n in pub["permanentLivestreams"]["nodes"] if n["coreId"]]
-            entries += [("show", n) for n in pub["shows"]["nodes"] if n["coreId"]]
+            entries += [
+                ("show", n) for n in pub["shows"]["nodes"] if n["coreId"] and n["items"]["totalCount"]
+            ]
             return _slice(
                 entries,
                 index,
@@ -279,7 +281,8 @@ class SmapiService:
         if not term:
             return Page([], 0)
         if category in ("search:shows", "podcasts", "shows"):
-            return _slice(await self.ard.search_shows(term, 50), index, count, show_collection)
+            shows = [s for s in await self.ard.search_shows(term, 50) if s["items"]["totalCount"]]
+            return _slice(shows, index, count, show_collection)
         if category in ("search:stations", "stations"):
             return _slice(await self.ard.livestreams(term, 100), index, count, live_listing)
         raise item_not_found(category)
