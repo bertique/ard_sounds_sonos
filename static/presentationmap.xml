@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Presentation>
+  <PresentationMap type="Search">
+    <Match>
+      <SearchCategories>
+        <Category id="podcasts" mappedId="search:shows"/>
+        <Category id="stations" mappedId="search:stations"/>
+      </SearchCategories>
+    </Match>
+  </PresentationMap>
+</Presentation>

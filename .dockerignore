@@ -1,0 +1,9 @@
+tests/
+deploy/
+*.md
+*.tgz
+config.yaml
+__pycache__/
+**/__pycache__/
+.venv/
+venv/
