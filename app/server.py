@@ -123,8 +123,8 @@ class AppLink:
         nonce = secrets.token_urlsafe(12)
         return f"{nonce}.{self._sign('token:' + nonce)}"
 
-    def private_key(self) -> str:
-        return self._sign("private-key")
+    def user_id_hash(self) -> str:
+        return self._sign("user")
 
 
 class SmapiHandler:
@@ -231,9 +231,14 @@ class SmapiHandler:
         raise SmapiFault("Client.UnsupportedOperation", f"{op} is not supported")
 
     def _token_result(self, name: str) -> str:
+        # The S2 app aborts "Add Service" when privateKey is an opaque value; Sonos's
+        # sentinel "alwaysReauthenticate" says there is no refreshable key. userInfo
+        # (userIdHashCode before nickname, as the WSDL sequence requires) names the account.
         return (
             f"<{name}>{el('authToken', self.app_link.auth_token())}"
-            f"{el('privateKey', self.app_link.private_key())}</{name}>"
+            f"{el('privateKey', 'alwaysReauthenticate')}"
+            f"<userInfo>{el('userIdHashCode', self.app_link.user_id_hash())}"
+            f"{el('nickname', 'ARD Sounds')}</userInfo></{name}>"
         )
 
 
