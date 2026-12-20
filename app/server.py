@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import hashlib
 import hmac
+import secrets
 import json
 import logging
 import os
@@ -88,10 +90,48 @@ def media_list(op: str, page, index: int) -> web.Response:
     return soap_response(op, inner)
 
 
+LINK_PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>ARD Sounds</title>
+<style>body{font-family:system-ui,sans-serif;max-width:28rem;margin:4rem auto;padding:0 1rem;
+line-height:1.5;color:#1b3a5c}</style></head><body><h1>ARD Sounds is linked</h1>
+<p>Go back to the Sonos app to finish adding the service.</p></body></html>"""
+
+
+class AppLink:
+    """App-link sign-in without accounts or storage.
+
+    ARD Sounds needs no user account, so linking only proves the request came through
+    this service: link codes and tokens are HMAC-signed with a key derived from the path
+    token, and the link page approves straight away.
+    """
+
+    def __init__(self, token: str) -> None:
+        self.key = hashlib.sha256(b"ard-sounds-sonos/app-link/" + token.encode()).digest()
+
+    def _sign(self, value: str) -> str:
+        return hmac.new(self.key, value.encode(), hashlib.sha256).hexdigest()[:24]
+
+    def new_link_code(self) -> str:
+        nonce = secrets.token_urlsafe(12)
+        return f"{nonce}.{self._sign('link:' + nonce)}"
+
+    def valid_link_code(self, code: str) -> bool:
+        nonce, _, sig = (code or "").partition(".")
+        return bool(nonce) and hmac.compare_digest(sig, self._sign("link:" + nonce))
+
+    def auth_token(self) -> str:
+        nonce = secrets.token_urlsafe(12)
+        return f"{nonce}.{self._sign('token:' + nonce)}"
+
+    def private_key(self) -> str:
+        return self._sign("private-key")
+
+
 class SmapiHandler:
     def __init__(self, service: SmapiService, token: str) -> None:
         self.service = service
         self.token = token
+        self.app_link = AppLink(token)
         self.catalog_version = str(int(time.time() // 3600))
 
     async def handle(self, request: web.Request) -> web.Response:
@@ -113,6 +153,8 @@ class SmapiHandler:
 
         op = call.tag.split("}")[-1]
         started = time.monotonic()
+        LOGGER.info("SOAP %s %s (%s)", op, _child(call, "id") or "", request.headers.get("User-Agent", "-"))
+        self.base_url = _public_base_url(request)
         try:
             response = await self.dispatch(op, call)
         except SmapiFault as fault:
@@ -166,9 +208,45 @@ class SmapiHandler:
             return soap_response(op, "<getScrollIndicesResult></getScrollIndicesResult>")
         if op in ACK_OPERATIONS:
             return soap_response(op, "")
-        if op in ("getSessionId", "getDeviceLinkCode", "getAppLink", "getDeviceAuthToken"):
-            raise SmapiFault("Client.UnsupportedOperation", "This service is anonymous")
+        if op == "getAppLink":
+            code = self.app_link.new_link_code()
+            link_url = f"{self.base_url}/link?code={code}"
+            return soap_response(
+                op,
+                f"<getAppLinkResult><authorizeAccount>{el('appUrl', link_url)}"
+                # message id from the localization strings; Sonos shows it next to the link
+                f"{el('appUrlStringId', 'AppLinkMessage')}<deviceLink>"
+                f"{el('regUrl', link_url)}"
+                f"{el('linkCode', code)}{el('showLinkCode', False)}"
+                "</deviceLink></authorizeAccount></getAppLinkResult>",
+            )
+        if op == "getDeviceAuthToken":
+            if not self.app_link.valid_link_code(_child(call, "linkCode") or ""):
+                raise SmapiFault("Client.LoginUnauthorized", "Unknown link code")
+            return soap_response(op, self._token_result("getDeviceAuthTokenResult"))
+        if op == "refreshAuthToken":
+            return soap_response(op, self._token_result("refreshAuthTokenResult"))
+        if op in ("getSessionId", "getDeviceLinkCode"):
+            raise SmapiFault("Client.UnsupportedOperation", f"{op} is not supported")
         raise SmapiFault("Client.UnsupportedOperation", f"{op} is not supported")
+
+    def _token_result(self, name: str) -> str:
+        return (
+            f"<{name}>{el('authToken', self.app_link.auth_token())}"
+            f"{el('privateKey', self.app_link.private_key())}</{name}>"
+        )
+
+
+def _public_base_url(request: web.Request) -> str:
+    host = request.headers.get("X-Forwarded-Host") or request.host
+    local = host.split(":")[0] in ("localhost", "127.0.0.1")
+    scheme = request.headers.get("X-Forwarded-Proto") or ("http" if local else "https")
+    return f"{scheme}://{host}"
+
+
+async def link_page(request: web.Request) -> web.Response:
+    LOGGER.info("Link page opened (%s)", request.headers.get("User-Agent", "-"))
+    return web.Response(text=LINK_PAGE, content_type="text/html", charset="utf-8")
 
 
 async def health(_: web.Request) -> web.Response:
@@ -200,6 +278,7 @@ def build_app(token: str) -> web.Application:
     else:
         app.router.add_post("/smapi", smapi)
     app.router.add_get("/health", health)
+    app.router.add_get("/link", link_page)
     app.router.add_static("/static", STATIC_DIR, show_index=False)
     return app
 

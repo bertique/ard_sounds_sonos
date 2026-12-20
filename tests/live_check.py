@@ -115,6 +115,22 @@ def run(schema, url):
     fault = call(url, "getMetadata", id="show:urn:ard:show:doesnotexist", index=0, count=10)
     assert fault.tag.endswith("Fault") and "ItemNotFound" in fault.findtext("faultcode"), fault
     ok("unknown id -> Client.ItemNotFound fault")
+
+    link = check(schema, url, "getAppLink", householdId="Sonos_test", hardware="test", osVersion="1", sonosAppName="test")
+    reg_url = link.findtext(f".//{{{NS}}}regUrl")
+    code = link.findtext(f".//{{{NS}}}linkCode")
+    assert reg_url and code, etree.tostring(link)
+    with urllib.request.urlopen(reg_url.replace("https://127.0.0.1", "http://127.0.0.1"), timeout=30) as resp:
+        assert resp.status == 200
+    ok(f"getAppLink -> link page answers")
+    tok = check(schema, url, "getDeviceAuthToken", householdId="Sonos_test", linkCode=code)
+    assert tok.findtext(f".//{{{NS}}}authToken"), etree.tostring(tok)
+    ok("getDeviceAuthToken with the issued link code -> token")
+    bad = call(url, "getDeviceAuthToken", householdId="Sonos_test", linkCode="forged.0000")
+    assert bad.tag.endswith("Fault"), etree.tostring(bad)
+    ok("getDeviceAuthToken with a forged link code -> fault")
+    check(schema, url, "refreshAuthToken")
+    ok("refreshAuthToken")
     print("ALL CHECKS PASSED")
 
 
