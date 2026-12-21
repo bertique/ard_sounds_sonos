@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import html
 import secrets
 import json
 import logging
@@ -57,11 +58,12 @@ def soap_response(op: str, inner: str) -> web.Response:
     return web.Response(text=body, content_type="text/xml", charset="utf-8")
 
 
-def soap_fault(code: str, message: str, status: int = 500) -> web.Response:
+def soap_fault(code: str, message: str, status: int = 500, detail: str = "") -> web.Response:
     body = envelope(
         "<soap:Fault>"
         f"{el('faultcode', 'soap:' + code)}{el('faultstring', message)}"
-        "</soap:Fault>"
+        + (f"<detail>{detail}</detail>" if detail else "")
+        + "</soap:Fault>"
     )
     return web.Response(text=body, status=status, content_type="text/xml", charset="utf-8")
 
@@ -90,11 +92,22 @@ def media_list(op: str, page, index: int) -> web.Response:
     return soap_response(op, inner)
 
 
-LINK_PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8">
+_PAGE_HEAD = """<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>ARD Sounds</title>
 <style>body{font-family:system-ui,sans-serif;max-width:28rem;margin:4rem auto;padding:0 1rem;
-line-height:1.5;color:#1b3a5c}</style></head><body><h1>ARD Sounds is linked</h1>
+line-height:1.5;color:#1b3a5c}button{font:inherit;font-size:1.1rem;padding:.7rem 1.4rem;
+border:0;border-radius:.5rem;background:#1b3a5c;color:#fff}</style></head><body>"""
+
+LINK_FORM = _PAGE_HEAD + """<h1>Link ARD Sounds</h1>
+<p>ARD Sounds needs no account. Tap the button, then go back to the Sonos app.</p>
+<form method="post" action="/link"><input type="hidden" name="code" value="{code}">
+<button type="submit">Link ARD Sounds</button></form></body></html>"""
+
+LINK_DONE = _PAGE_HEAD + """<h1>ARD Sounds is linked</h1>
 <p>Go back to the Sonos app to finish adding the service.</p></body></html>"""
+
+LINK_BAD = _PAGE_HEAD + """<h1>This link has expired</h1>
+<p>Go back to the Sonos app and start adding ARD Sounds again.</p></body></html>"""
 
 
 class AppLink:
@@ -102,11 +115,27 @@ class AppLink:
 
     ARD Sounds needs no user account, so linking only proves the request came through
     this service: link codes and tokens are HMAC-signed with a key derived from the path
-    token, and the link page approves straight away.
+    token. Sonos polls getDeviceAuthToken and gets NOT_LINKED_RETRY until the user taps
+    "Link" on the link page; approvals live in memory, so the service runs one instance.
     """
+
+    APPROVAL_TTL = 15 * 60
 
     def __init__(self, token: str) -> None:
         self.key = hashlib.sha256(b"ard-sounds-sonos/app-link/" + token.encode()).digest()
+        self._approved: dict[str, float] = {}
+
+    def approve(self, code: str) -> bool:
+        if not self.valid_link_code(code):
+            return False
+        now = time.monotonic()
+        self._approved = {c: t for c, t in self._approved.items() if now - t < self.APPROVAL_TTL}
+        self._approved[code] = now
+        return True
+
+    def approved(self, code: str) -> bool:
+        started = self._approved.get(code)
+        return started is not None and time.monotonic() - started < self.APPROVAL_TTL
 
     def _sign(self, value: str) -> str:
         return hmac.new(self.key, value.encode(), hashlib.sha256).hexdigest()[:24]
@@ -159,7 +188,7 @@ class SmapiHandler:
             response = await self.dispatch(op, call)
         except SmapiFault as fault:
             LOGGER.info("%s -> fault %s: %s", op, fault.code, fault.message)
-            return soap_fault(fault.code, fault.message)
+            return soap_fault(fault.code, fault.message, detail=fault.detail)
         except ArdNotFound as err:
             LOGGER.info("%s -> not found: %s", op, err)
             return soap_fault("Client.ItemNotFound", f"Not found: {err}")
@@ -213,16 +242,28 @@ class SmapiHandler:
             link_url = f"{self.base_url}/link?code={code}"
             return soap_response(
                 op,
-                f"<getAppLinkResult><authorizeAccount>{el('appUrl', link_url)}"
-                # message id from the localization strings; Sonos shows it next to the link
+                # No appUrl: that opens a companion app. Like bonob, only a deviceLink
+                # (the browser page); AppLinkMessage is the localized label for it.
+                f"<getAppLinkResult><authorizeAccount>"
                 f"{el('appUrlStringId', 'AppLinkMessage')}<deviceLink>"
                 f"{el('regUrl', link_url)}"
                 f"{el('linkCode', code)}{el('showLinkCode', False)}"
                 "</deviceLink></authorizeAccount></getAppLinkResult>",
             )
         if op == "getDeviceAuthToken":
-            if not self.app_link.valid_link_code(_child(call, "linkCode") or ""):
+            code = _child(call, "linkCode") or ""
+            if not self.app_link.valid_link_code(code):
                 raise SmapiFault("Client.LoginUnauthorized", "Unknown link code")
+            if not self.app_link.approved(code):
+                # Sonos keeps polling until the user taps "Link" on the link page.
+                raise SmapiFault(
+                    "Client.NOT_LINKED_RETRY",
+                    "Not linked yet",
+                    detail=(
+                        f'<SonosError xmlns="{NS}">5</SonosError>'
+                        f'<ExceptionInfo xmlns="{NS}">NOT_LINKED_RETRY</ExceptionInfo>'
+                    ),
+                )
             return soap_response(op, self._token_result("getDeviceAuthTokenResult"))
         if op == "refreshAuthToken":
             return soap_response(op, self._token_result("refreshAuthTokenResult"))
@@ -256,7 +297,19 @@ def _public_base_url(request: web.Request) -> str:
 
 async def link_page(request: web.Request) -> web.Response:
     LOGGER.info("Link page opened (%s)", request.headers.get("User-Agent", "-"))
-    return web.Response(text=LINK_PAGE, content_type="text/html", charset="utf-8")
+    code = request.query.get("code", "")
+    page = LINK_FORM.replace("{code}", html.escape(code, quote=True)) if code else LINK_BAD
+    return web.Response(text=page, content_type="text/html", charset="utf-8")
+
+
+async def link_approve(request: web.Request) -> web.Response:
+    code = (await request.post()).get("code", "")
+    ok = isinstance(code, str) and request.app["handler"].app_link.approve(code)
+    LOGGER.info("Link %s", "approved" if ok else "rejected: unknown code")
+    return web.Response(
+        text=LINK_DONE if ok else LINK_BAD, status=200 if ok else 400,
+        content_type="text/html", charset="utf-8",
+    )
 
 
 async def health(_: web.Request) -> web.Response:
@@ -289,6 +342,7 @@ def build_app(token: str) -> web.Application:
         app.router.add_post("/smapi", smapi)
     app.router.add_get("/health", health)
     app.router.add_get("/link", link_page)
+    app.router.add_post("/link", link_approve)
     app.router.add_static("/static", STATIC_DIR, show_index=False)
     return app
 

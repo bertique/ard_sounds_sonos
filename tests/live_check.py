@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import sys
+import urllib.parse
 import urllib.request
 
 from lxml import etree
@@ -123,6 +124,14 @@ def run(schema, url):
     with urllib.request.urlopen(reg_url.replace("https://127.0.0.1", "http://127.0.0.1"), timeout=30) as resp:
         assert resp.status == 200
     ok(f"getAppLink -> link page answers")
+    wait = call(url, "getDeviceAuthToken", householdId="Sonos_test", linkCode=code)
+    assert wait.tag.endswith("Fault") and "NOT_LINKED_RETRY" in wait.findtext("faultcode"), etree.tostring(wait)
+    ok("getDeviceAuthToken before tapping Link -> NOT_LINKED_RETRY")
+    form = urllib.parse.urlencode({"code": code}).encode()
+    link_post = reg_url.split("?")[0].replace("https://127.0.0.1", "http://127.0.0.1")
+    with urllib.request.urlopen(link_post, data=form, timeout=30) as resp:
+        assert resp.status == 200
+    ok("tapping Link approves the code")
     tok = check(schema, url, "getDeviceAuthToken", householdId="Sonos_test", linkCode=code)
     assert tok.findtext(f".//{{{NS}}}authToken"), etree.tostring(tok)
     ok("getDeviceAuthToken with the issued link code -> token")

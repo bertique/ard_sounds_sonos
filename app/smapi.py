@@ -44,10 +44,11 @@ MAX_COUNT = 100
 class SmapiFault(Exception):
     """Becomes a SOAP fault with a Sonos fault code."""
 
-    def __init__(self, code: str, message: str) -> None:
+    def __init__(self, code: str, message: str, detail: str = "") -> None:
         super().__init__(message)
         self.code = code
         self.message = message
+        self.detail = detail  # inner XML of the fault's <detail>, if any
 
 
 def item_not_found(item_id: str) -> SmapiFault:
