@@ -226,6 +226,8 @@ class SmapiHandler:
             return soap_response(op, self._token_result("getDeviceAuthTokenResult"))
         if op == "refreshAuthToken":
             return soap_response(op, self._token_result("refreshAuthTokenResult"))
+        if op == "getUserInfo":
+            return soap_response(op, f"<getUserInfoResult>{self._user_info()}</getUserInfoResult>")
         if op in ("getSessionId", "getDeviceLinkCode"):
             raise SmapiFault("Client.UnsupportedOperation", f"{op} is not supported")
         raise SmapiFault("Client.UnsupportedOperation", f"{op} is not supported")
@@ -237,9 +239,12 @@ class SmapiHandler:
         return (
             f"<{name}>{el('authToken', self.app_link.auth_token())}"
             f"{el('privateKey', 'alwaysReauthenticate')}"
-            f"<userInfo>{el('userIdHashCode', self.app_link.user_id_hash())}"
-            f"{el('nickname', 'ARD Sounds')}</userInfo></{name}>"
+            f"<userInfo>{self._user_info()}</userInfo></{name}>"
         )
+
+    def _user_info(self) -> str:
+        # userIdHashCode must come before nickname (WSDL xs:sequence).
+        return f"{el('userIdHashCode', self.app_link.user_id_hash())}{el('nickname', 'ARD Sounds')}"
 
 
 def _public_base_url(request: web.Request) -> str:

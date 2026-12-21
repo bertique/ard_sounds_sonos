@@ -131,6 +131,9 @@ def run(schema, url):
     ok("getDeviceAuthToken with a forged link code -> fault")
     check(schema, url, "refreshAuthToken")
     ok("refreshAuthToken")
+    info = check(schema, url, "getUserInfo")
+    assert info.findtext(f".//{{{NS}}}userIdHashCode"), etree.tostring(info)
+    ok("getUserInfo")
     print("ALL CHECKS PASSED")
 
 

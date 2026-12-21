@@ -1,0 +1,22 @@
+{
+  "en-US": {
+    "common": {
+      "service-summary": "German public radio and podcasts from ARD: live stations, shows and audio dramas.",
+      "service-description": "Personal bridge to ARD Sounds: about 200 ARD live radio stations, plus podcasts, audio dramas and documentaries from BR, HR, MDR, NDR, Radio Bremen, RBB, SR, SWR, WDR and Deutschlandfunk.",
+      "service-promo": "Live radio, podcasts and audio dramas from ARD, no account needed."
+    },
+    "integration": {
+      "AppLinkMessage": "Link ARD Sounds to your Sonos system. No account is needed."
+    }
+  },
+  "de-DE": {
+    "common": {
+      "service-summary": "Öffentlich-rechtliches Radio und Podcasts der ARD: Livesender, Sendungen und Hörspiele.",
+      "service-description": "Persönliche Brücke zu ARD Sounds: rund 200 ARD-Radiosender live, dazu Podcasts, Hörspiele und Dokumentationen von BR, HR, MDR, NDR, Radio Bremen, RBB, SR, SWR, WDR und Deutschlandfunk.",
+      "service-promo": "Liveradio, Podcasts und Hörspiele der ARD, ganz ohne Konto."
+    },
+    "integration": {
+      "AppLinkMessage": "Verbinde ARD Sounds mit deinem Sonos-System. Ein Konto ist nicht nötig."
+    }
+  }
+}
